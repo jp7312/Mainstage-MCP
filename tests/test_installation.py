@@ -102,6 +102,14 @@ class InstallationTests(unittest.TestCase):
         for path in (self.root, self.state.parent):
             shutil.rmtree(path, ignore_errors=True)
 
+    def test_explicit_relative_bridge_path_is_preserved(self):
+        for command in ("install", "doctor"):
+            with self.subTest(command=command), redirect_stdout(io.StringIO()):
+                self.listing.reset_mock()
+                setup.main([command, "--bridge", "./bridge", "--profile-root", str(self.root),
+                            "--state", str(self.state), "--template", str(self.template)])
+                self.assertEqual(str(self.listing.call_args.args[0]), "./bridge")
+
     def test_roundtrip_idempotence_and_metadata(self):
         result = setup.install(**self.options)
         target = Path(result["file"])

@@ -386,7 +386,7 @@ def doctor(bridge, input_name="MS Bridge Input", output_name="MS Bridge Output",
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("install", "uninstall", "doctor"))
-    parser.add_argument("--bridge", type=Path)
+    parser.add_argument("--bridge")
     parser.add_argument("--input", default="MS Bridge Input")
     parser.add_argument("--output", default="MS Bridge Output")
     parser.add_argument("--profile-root", type=Path, default=PROFILE_ROOT)
