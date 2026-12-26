@@ -11,9 +11,9 @@ bootstrap:
 
 build: build/bridge
 
-build/bridge: native/bridge.swift
+build/bridge: native/bridge.swift Makefile
 	mkdir -p build/swift-module-cache
-	$(SWIFTC) -module-cache-path build/swift-module-cache native/bridge.swift -o build/bridge
+	$(SWIFTC) -O -module-cache-path build/swift-module-cache native/bridge.swift -o build/bridge
 
 native-test: build
 	build/bridge --self-test

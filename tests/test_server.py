@@ -111,6 +111,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         state = b.snapshot()
         self.assertEqual(state.selection.concert,'A')
         self.assertTrue(state.stale)
+        state.selection.concert = 'Changed locally'
+        state.items[0].label = 'Changed locally'
+        state.items.clear()
+        self.assertEqual(b.snapshot().selection.concert, 'A')
         with self.assertRaises(ValueError):
             emit('snapshot_end','b',1,'wrong',0)
         self.assertEqual(b.snapshot().items[0].label,'Old')
@@ -126,6 +130,15 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             emit('snapshot_begin','b',0,'')
         self.assertTrue(b.snapshot().stale)
+
+    def test_snapshot_limit_counts_utf8_bytes_across_items(self):
+        b = Bridge(['unused'])
+        b.accept(dict(kind='hello', fields=['MainStage', '2', 's', 'selection,patch_list,raw_midi_cc']))
+        b.accept(dict(kind='snapshot_begin', fields=['s', '1', '']))
+        with patch('mainstage_mcp.server.MAX_SNAPSHOT', 8):
+            b.accept(dict(kind='item', fields=['1', '0', '0', 'ó']))  # Five bytes.
+            with self.assertRaisesRegex(ValueError, 'snapshot too large'):
+                b.accept(dict(kind='item', fields=['1', '0', '1', 'x']))
 
     async def test_deadline_and_disconnect(self):
         # Transport ACK alone must never count as a responsive MainStage profile.
@@ -273,9 +286,12 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         await b.start()
         try:
             initial = await b.refresh()
-            result = await b.mutate('pc', initial.session, initial.revision, program=5, channel=1)
+            with patch.object(b, 'snapshot', wraps=b.snapshot) as snapshot:
+                result = await b.mutate('pc', initial.session, initial.revision, program=5, channel=1)
+                snapshot.assert_called_once_with()  # Only the returned state needs models.
             self.assertTrue(result['sent'])
             self.assertTrue(result['observed'])
+            self.assertEqual(result['state']['items'][0]['label'], 'Żółć 🎹')
             self.assertEqual(b.counter,6)  # Initial + preflight + one PC + three polls.
             self.assertFalse(result['state']['stale'])
         finally:
