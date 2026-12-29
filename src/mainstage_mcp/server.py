@@ -139,11 +139,17 @@ class Bridge:
         self.stale, self.reason, self.transaction = True, reason, None
         self.responsive_clock = None
 
-    def snapshot(self) -> State:
-        data = copy.deepcopy(self.complete or {})
-        parameter = copy.deepcopy(self.parameter) if data.get('client_session') else None
+    def _freshness(self) -> tuple[bool, bool]:
+        """Return response recency and snapshot staleness at the same instant."""
         responsive = (self.responsive_clock is not None and
                       time.monotonic() - self.responsive_clock <= self.timeout)
+        return responsive, self.stale or not responsive or not self.connected
+
+    def snapshot(self) -> State:
+        # State builds fresh Selection and Item models from accept()'s plain dicts.
+        data = self.complete or {}
+        parameter = copy.deepcopy(self.parameter) if data.get('client_session') else None
+        responsive, stale = self._freshness()
         if parameter:
             reasons = []
             if parameter['session'] != self.session:
@@ -154,14 +160,14 @@ class Bridge:
                 reasons.append('mapped parameter capability unavailable')
             if not data or parameter['selectionRevision'] != data.get('revision'):
                 reasons.append('selection revision changed')
-            if self.stale or not responsive or not self.connected:
+            if stale:
                 reasons.append(self.reason or 'host responsiveness expired')
             parameter['session'] = parameter.pop('client_session')
             parameter['stale'], parameter['reason'] = bool(reasons), '; '.join(dict.fromkeys(reasons)) or None
         return State(bridge_running=self.process is not None and self.process.returncode is None,
                      transport_connected=self.connected, profile_seen=self.profile_seen,
                      host_responsive=responsive and self.connected,
-                     stale=self.stale or not responsive or not self.connected,
+                     stale=stale,
                      reason=self.reason if self.stale else (None if responsive else 'responsiveness expired'),
                      application=self.application, session=data.get('client_session'),
                      revision=data.get('revision'), selection=data.get('selection'),
@@ -216,7 +222,8 @@ class Bridge:
         if (kind not in counts or not isinstance(fields, list) or len(fields) != counts[kind]
                 or not all(isinstance(f, str) for f in fields)):
             raise ValueError('invalid feedback event')
-        if sum(len(f.encode('utf-8')) for f in fields) > 65536:
+        field_bytes = sum(len(f.encode('utf-8')) for f in fields)
+        if field_bytes > 65536:
             raise ValueError('feedback frame too large')
         if kind == 'hello':
             if fields[0] != 'MainStage' or fields[1] != '2' or not fields[2]:
@@ -294,7 +301,7 @@ class Bridge:
                 if kind == 'snapshot_end':
                     self.transaction = None
                 return
-            tx['size'] += sum(len(f.encode('utf-8')) for f in fields)
+            tx['size'] += field_bytes
             if tx['size'] > MAX_SNAPSHOT:
                 raise ValueError('snapshot too large')
             if kind == 'selection':
@@ -409,7 +416,8 @@ class Bridge:
                     acquired = True
                     await self.send('refresh')
                     current = self.complete
-                    if self.snapshot().stale:
+                    _, stale = self._freshness()
+                    if stale:
                         raise ValueError('profile became stale before mutation')
                     if (current['client_session'], current['revision']) != (expected_session, expected_revision):
                         raise ValueError('context changed; read state and explicitly choose again')
@@ -470,7 +478,8 @@ class Bridge:
                                             state=self.snapshot().model_dump())
                             return dict(sent=True, observed=False, context_changed=True,
                                         midi_status=receipt['status'], state=self.snapshot().model_dump())
-                        if self.snapshot().stale:
+                        _, stale = self._freshness()
+                        if stale:
                             raise ValueError('profile became stale while awaiting selection')
                         if command == 'set_mapped_parameter_1':
                             feedback = self.parameter
